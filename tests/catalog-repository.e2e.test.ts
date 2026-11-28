@@ -13,6 +13,7 @@ import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.
 import {
   publishAdminFestivalChange,
   publishAgentFestivalResolution,
+  publishAgentOrganizerResolution,
 } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
 import { brutalAssaultVenueSource } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
@@ -73,6 +74,54 @@ test("database repository preserves the public catalogue projection", async () =
     )?.recordState,
     "archived",
   );
+});
+
+test("the sitemap includes only public festival editions and seasons", async () => {
+  const { id: festivalId } = await db.festival.findUniqueOrThrow({
+    where: { slug: "synthetic-fest" },
+  });
+  const inserted: string[] = [];
+  try {
+    for (const year of [2028, 2029]) {
+      const { id } = await db.festivalEdition.create({
+        data: {
+          festivalId,
+          year,
+          status: "TBA",
+          ticketStatus: "UNKNOWN",
+          recordState: "TRACKING",
+          completeness: "TBA",
+          sourceUpdatedAt: new Date(),
+          ...(year === 2028 && {
+            provenance: {
+              create: {
+                field: "edition",
+                url: "https://festival.example.test/2028",
+                note: "Synthetic reviewed edition evidence",
+                checkedAt: new Date(),
+              },
+            },
+          }),
+        },
+      });
+      inserted.push(id);
+    }
+    const paths = new Set((await sitemap()).map(({ url }) => new URL(url).pathname));
+    for (const year of [2026, 2027, 2028]) {
+      assert.ok(paths.has(`/festivals/synthetic-fest/${year}/`));
+      for (const prefix of ["", "/en", "/de", "/ru"]) {
+        assert.ok(paths.has(`${prefix}/editions/${year}/`));
+        assert.ok(paths.has(`${prefix}/festivals/synthetic-fest/${year}/`));
+      }
+    }
+    assert.ok(!paths.has("/festivals/synthetic-fest/2029/"));
+    for (const prefix of ["", "/en", "/de", "/ru"]) {
+      assert.ok(!paths.has(`${prefix}/editions/2029/`));
+      assert.ok(!paths.has(`${prefix}/festivals/synthetic-fest/2029/`));
+    }
+  } finally {
+    await db.festivalEdition.deleteMany({ where: { id: { in: inserted } } });
+  }
 });
 
 test("database reads fail closed without a file fallback", async () => {
@@ -314,7 +363,6 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
     assert.equal(await db.catalogPublication.count({ where: receiptScope }), 2);
     assert.equal((await artistAnnouncements(artist.slug)).length, 2);
     assert.deepEqual(await artistAnnouncements(spare.slug), []);
-    await assert.rejects(importLineupDays(db, input, false), /newer official observation/);
     const readback = (await read()).lineupDays?.find((row) => row.artistSlug === artist.slug);
     assert.deepEqual(readback, {
       artist: artist.name,
@@ -324,6 +372,17 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
       sourceUrl: input.sourceUrl,
       observedAt: revision.observedAt.replace("Z", ".000Z"),
     });
+    await assert.rejects(
+      importLineupDays(
+        db,
+        {
+          ...input,
+          observedAt: "2026-10-03T10:00:00Z",
+        },
+        false,
+      ),
+      /requires an announced roster entry/,
+    );
     const removed = await db.lineupEntry.delete({
       where: { editionId_artistId: { editionId: edition.id, artistId: artist.id } },
     });
@@ -334,6 +393,28 @@ test("reviewed lineup days are edition-bound, audited, and independent of stage 
         readback,
       );
       assert.ok(![...afterRemoval.headliners, ...afterRemoval.lineup].includes(artist.name));
+      const rejectedReannouncement = {
+        ...input,
+        entries: [
+          { artistSlug: spare.slug, dates: ["2027-08-02"], status: "announced" },
+          { artistSlug: artist.slug, dates: ["2027-08-02"], status: "announced" },
+        ],
+        observedAt: "2026-10-03T10:00:00Z",
+      };
+      for (const checkOnly of [true, false]) {
+        await assert.rejects(
+          importLineupDays(db, rejectedReannouncement, checkOnly),
+          /requires an announced roster entry/,
+        );
+      }
+      assert.equal(await db.catalogPublication.count({ where: receiptScope }), 2);
+      assert.equal(await db.adminAuditEntry.count({ where: auditScope }), 2);
+      const afterRejection = (await read()).lineupDays;
+      assert.deepEqual(
+        afterRejection?.find((row) => row.artistSlug === artist.slug),
+        readback,
+      );
+      assert.deepEqual(afterRejection?.find((row) => row.artistSlug === spare.slug)?.dates, []);
       const corrected = {
         ...input,
         entries: [{ artistSlug: artist.slug, dates: ["2027-08-02"], status: "cancelled" }],
@@ -660,6 +741,27 @@ test("public freshness separates edition-bound checks, publication and source fa
     assert.equal((await read()).freshness.checkedAt, ago(48).toISOString());
     assert.equal((await read()).festivals[0].freshness?.lastSuccessfulSourceCheckAt, undefined);
 
+    const { summarizeDataQuality } = await import("../lib/catalog/data-quality.ts");
+    await db.festivalSource.update({ where: { id: active.id }, data: { enabled: false } });
+    const retiredArchive = await db.festivalSource.create({
+      data: {
+        url: new URL("retired-archive", festival.officialUrl).href,
+        festivalSlug: slug,
+        festivalId: current.festivalId,
+        editionId: current.id,
+        editionYear: current.year,
+        refreshPolicy: "archived",
+        strategies: ["json_ld_event"],
+        deprecatedAt: ago(24),
+      },
+    });
+    const withoutMonitoredSource = await read();
+    assert.equal(withoutMonitoredSource.festivals[0].sourceDeprecated, true);
+    assert.equal(summarizeDataQuality(withoutMonitoredSource).notChecked, 1);
+    assert.equal(summarizeDataQuality(withoutMonitoredSource).stale, 0);
+    await db.festivalSource.delete({ where: { id: retiredArchive.id } });
+    await db.festivalSource.update({ where: { id: active.id }, data: { enabled: true } });
+
     const validAt = ago(12);
     await attempt(active.url, validAt, [current.year]);
     const afterCheck = await read();
@@ -686,6 +788,7 @@ test("public freshness separates edition-bound checks, publication and source fa
     const afterFailure = await read();
     assert.equal(afterFailure.festivals[0].freshness?.sourceCheckStale, true);
     assert.equal(afterFailure.freshness.checkedAt, validAt.toISOString());
+    assert.equal(summarizeDataQuality(afterFailure).stale, 1);
     assert.doesNotMatch(
       JSON.stringify(afterFailure.festivals[0].freshness),
       /private-error-fixture/,
@@ -847,22 +950,47 @@ test("public freshness separates edition-bound checks, publication and source fa
     for (const path of ["/artists/sample-artist/", "/archive/", "/editions/2026/"]) {
       assert.equal(finalDates[path], updatedDates[path], path);
     }
-    const overview = await db.catalogPublication.create({
-      data: {
-        source: "INGESTION",
+    const city = afterPublication.festivals[0].city;
+    assert.ok(city);
+    const { publication: overview, overviewPublished } = await db.$transaction((tx) =>
+      publishAgentOrganizerResolution(tx, {
         sourceId: `${slug}-overview`,
-        festivalSlug: slug,
-        editionYear: current.year,
-        actorLabel: "fixture",
+        overview: {
+          editionId: current.id,
+          festivalSlug: slug,
+          editionYear: current.year,
+          city,
+          countryCode: festival.countryCode,
+          organizerHost: new URL(festival.officialUrl).hostname,
+          checkedOn: now.toISOString().slice(0, 10),
+          sourceUrl: new URL("/about", festival.officialUrl).href,
+          summary: { en: "Sample overview", de: "Beispielübersicht", ru: "Пример обзора" },
+        },
         evidence: {},
-        fields: ["overview"],
-      },
-    });
+      }),
+    );
+    assert.equal(overviewPublished, true);
+    assert.ok(overview);
+    assert.deepEqual(overview.fields, ["overview"]);
+    assert.ok(overview.createdAt > finalLineup.createdAt);
     const overviewDates = await sitemapDates();
-    for (const path of ["/", "/de/", `/festivals/${slug}/`, `/ru/festivals/${slug}/`])
+    for (const path of [
+      "/",
+      "/de/",
+      `/festivals/${slug}/`,
+      `/ru/festivals/${slug}/`,
+      `/festivals/${slug}/2027/`,
+    ]) {
       assert.equal(overviewDates[path], overview.createdAt.toISOString(), path);
-    for (const path of ["/editions/2027/", "/countries/de/", "/months/06/"])
+    }
+    for (const path of [
+      "/editions/2027/",
+      "/countries/de/",
+      "/months/06/",
+      `/festivals/${slug}/2026/`,
+    ]) {
       assert.equal(overviewDates[path], finalDates[path], path);
+    }
   } finally {
     // Publication receipts are append-only; the unique fixture slug isolates reruns.
     await db.ingestionSourceState.deleteMany({ where: { festivalSlug: slug } });
@@ -871,7 +999,7 @@ test("public freshness separates edition-bound checks, publication and source fa
   }
 });
 
-test("reviewed public venue changes advance only the localized homepage sitemap clock", async () => {
+test("reviewed public venue changes advance only homepage and festival sitemap dates", async () => {
   const { festivalSlug: slug, countryCode, organizerHost, sourceUrl } = brutalAssaultVenueSource;
   await seedCatalog(db, {
     ...catalogSeed,
@@ -895,8 +1023,9 @@ test("reviewed public venue changes advance only the localized homepage sitemap 
     new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
     "utf8",
   );
+  let fixtureVenue = "Updated fixture venue";
   const fetchImpl: typeof fetch = async () => {
-    const response = new Response(original.replace("Josefov Fortress", "Updated fixture venue"), {
+    const response = new Response(original.replace("Josefov Fortress", fixtureVenue), {
       headers: { "content-type": "text/html" },
     });
     Object.defineProperty(response, "url", { value: sourceUrl });
@@ -911,12 +1040,32 @@ test("reviewed public venue changes advance only the localized homepage sitemap 
   const receipt = await db.catalogPublication.findFirstOrThrow({
     where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },
   });
-  const home = receipt.createdAt.toISOString();
+  const lastModified = receipt.createdAt.toISOString();
+  const expected = (date: string) => ({
+    ...before,
+    ...Object.fromEntries(
+      ["", "/en", "/de", "/ru"].flatMap((prefix) => [
+        [`${prefix}/`, date],
+        [`${prefix}/festivals/${slug}/`, date],
+      ]),
+    ),
+  });
   const published = await sitemapDates();
-  assert.deepEqual(published, { ...before, "/": home, "/en/": home, "/de/": home, "/ru/": home });
+  assert.deepEqual(published, expected(lastModified));
 
   const repeat = await collectReviewedVenue(db, 2027, { fetchImpl });
   await collectReviewedVenue(db, 2027, { fetchImpl, approval: repeat.token, actor: "fixture" });
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
   assert.deepEqual(await sitemapDates(), published);
+
+  fixtureVenue = "Renamed fixture venue";
+  const rename = await collectReviewedVenue(db, 2027, { fetchImpl });
+  assert.deepEqual(await sitemapDates(), published);
+  await collectReviewedVenue(db, 2027, { fetchImpl, approval: rename.token, actor: "fixture" });
+  const renamed = await db.catalogPublication.findFirstOrThrow({
+    where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },
+    orderBy: { createdAt: "desc" },
+  });
+  assert.ok(renamed.createdAt > receipt.createdAt);
+  assert.deepEqual(await sitemapDates(), expected(renamed.createdAt.toISOString()));
 });
