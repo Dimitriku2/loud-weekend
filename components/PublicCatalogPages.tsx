@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "./CatalogLink";
 import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
 import { calendarEligible, calendarFile } from "@/lib/planning";
 import { editionRecordCompleteness } from "@/lib/edition-status";
@@ -11,15 +11,20 @@ import { LineupByDay } from "./LineupByDay";
 import type { Festival } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { FestivalEdition } from "@/lib/domain/edition";
-import type { PublicArrivalFact } from "@/lib/domain/festival";
+import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
 import { FestivalArrival } from "./FestivalArrival";
+import { FestivalOverview } from "./FestivalOverview";
+import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
+import { FestivalCamping } from "./FestivalCamping";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { EditionAttendance, SeasonCalendar } from "./SeasonPlan";
+import { FavoriteButton } from "./LocalPlanner";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
+import { ticketPresentation } from "@/lib/tickets";
 
 // Public route bodies use the selected UI language; their server routes and SEO
 // metadata remain independent of the saved preference and unchanged.
@@ -59,7 +64,17 @@ const copy = {
     snapshot: "Immutable snapshot captured",
     officialSource: "Official source ↗",
     checked: "checked",
-    fields: { edition: "edition", dates: "dates", lineup: "lineup", finalLineup: "full lineup" },
+    otherField: "source detail",
+    fields: {
+      edition: "edition",
+      dates: "dates",
+      status: "festival status",
+      headliners: "headliners",
+      lineup: "lineup",
+      finalLineup: "full lineup",
+      ticketStatus: "ticket availability",
+      ticketsUrl: "ticket link",
+    },
     sharedEyebrow: "PUBLIC FESTIVAL PLAN",
     sharedTitle: "Shared plan",
     updated: "Last updated",
@@ -105,11 +120,16 @@ const copy = {
     snapshot: "Unveränderlicher Stand gespeichert am",
     officialSource: "Offizielle Quelle ↗",
     checked: "geprüft",
+    otherField: "Quellenhinweis",
     fields: {
       edition: "Ausgabe",
       dates: "Termine",
+      status: "Festivalstatus",
+      headliners: "Headliner",
       lineup: "Line-up",
       finalLineup: "vollständiges Line-up",
+      ticketStatus: "Ticketverfügbarkeit",
+      ticketsUrl: "Ticketlink",
     },
     sharedEyebrow: "ÖFFENTLICHER FESTIVALPLAN",
     sharedTitle: "Geteilter Plan",
@@ -156,7 +176,17 @@ const copy = {
     snapshot: "Неизменяемый снимок сохранён",
     officialSource: "Официальный источник ↗",
     checked: "проверено",
-    fields: { edition: "выпуск", dates: "даты", lineup: "лайнап", finalLineup: "полный лайнап" },
+    otherField: "сведения источника",
+    fields: {
+      edition: "выпуск",
+      dates: "даты",
+      status: "статус фестиваля",
+      headliners: "хедлайнеры",
+      lineup: "лайнап",
+      finalLineup: "полный лайнап",
+      ticketStatus: "наличие билетов",
+      ticketsUrl: "ссылка на билеты",
+    },
     sharedEyebrow: "ОБЩИЙ ПЛАН ФЕСТИВАЛЕЙ",
     sharedTitle: "Общий план",
     updated: "Обновлено",
@@ -168,6 +198,12 @@ const copy = {
     month: (name: string) => "Фестивали в " + name,
   },
 } as const;
+
+function provenanceLabel(t: (typeof copy)[keyof typeof copy], field: string) {
+  const key = field === "startDate" || field === "endDate" ? "dates" : field;
+  const labels: Readonly<Record<string, string | undefined>> = t.fields;
+  return (Object.hasOwn(labels, key) ? labels[key] : undefined) ?? t.otherField;
+}
 
 function usePublicCopy() {
   const { language, locale, t: translateLabel } = useLanguage();
@@ -310,16 +346,24 @@ export function FestivalEditionContent({
   artistSlugs = {},
   lineupDayArtistSlugs = [],
   arrivalFacts = [],
+  overview,
+  campingFacts = [],
 }: {
   item: FestivalEdition;
   artistSlugs?: Readonly<Record<string, string>>;
   lineupDayArtistSlugs?: readonly string[];
   arrivalFacts?: readonly PublicArrivalFact[];
+  overview?: PublicFestivalOverview;
+  campingFacts?: readonly PublicCampingFact[];
 }) {
   const { t, date, dateTime, range, translateLabel } = usePublicCopy();
   const { language } = useLanguage();
   const paused = currentEditionOnHiatus(item);
   const downloadable = !paused && hasSeasonCalendarDates(item) && calendarEligible(item);
+  const tickets =
+    item.recordState === "current" && !paused && !item.ticketOffers
+      ? ticketPresentation(item)
+      : undefined;
   const artists = [...item.headliners, ...item.lineup];
   const completeness = editionRecordCompleteness(item);
   const recordLabel = {
@@ -333,7 +377,7 @@ export function FestivalEditionContent({
   );
   return (
     <div className="detailPage">
-      <Link className="back" href={"/editions/" + item.editionYear + "/"}>
+      <Link className="back" href={`/${language}/editions/${item.editionYear}/`}>
         {t.backEdition(item.editionYear)}
       </Link>
       <section className="detailHero editionDetailHero">
@@ -359,6 +403,34 @@ export function FestivalEditionContent({
           )}
         </div>
       </section>
+      {item.recordState === "current" && (
+        <section className="localActions">
+          <FavoriteButton value={item.slug} />
+          <EditionAttendance item={item} />
+          <Link href="/planner/">{translateLabel("openPlan")}</Link>
+        </section>
+      )}
+      {tickets && (
+        <div className="actionGrid">
+          {tickets.href ? (
+            <a
+              href={tickets.href}
+              target="_blank"
+              rel="noreferrer"
+              data-ticket-status={tickets.status}
+            >
+              <small>{translateLabel("passes")}</small>
+              <strong>{translateLabel(tickets.label)}</strong>
+            </a>
+          ) : (
+            <div className="disabled" data-ticket-status={tickets.status}>
+              <small>{translateLabel("passes")}</small>
+              <strong>{translateLabel(tickets.label)}</strong>
+            </div>
+          )}
+        </div>
+      )}
+      <FestivalOverview overview={overview} />
       {paused ? (
         <EditionLifecycleNotice item={item} />
       ) : (
@@ -393,10 +465,11 @@ export function FestivalEditionContent({
         item.ticketOffers?.editionYear === item.editionYear && (
           <FestivalTicketOffers value={item.ticketOffers} locale={language} />
         )}
-      {!paused && item.timetable?.length ? (
+      {!paused ? (
         <StageTimetable entries={item.timetable} slug={item.slug} year={item.editionYear} />
       ) : null}
       <FestivalArrival facts={arrivalFacts} />
+      <FestivalCamping facts={campingFacts} />
       <section className="sourceNote">
         <strong>{t.provenance}</strong>
         {item.snapshotAt && (
@@ -406,17 +479,7 @@ export function FestivalEditionContent({
         )}
         {item.provenance.map((source) => (
           <p key={source.field + "-" + source.url}>
-            <b>
-              {
-                t.fields[
-                  source.field === "startDate" || source.field === "endDate"
-                    ? "dates"
-                    : source.field
-                ]
-              }
-              :
-            </b>{" "}
-            {source.note}{" "}
+            <b>{provenanceLabel(t, source.field)}:</b> {source.note}{" "}
             <a href={source.url} target="_blank" rel="noreferrer">
               {t.officialSource}
             </a>{" "}
