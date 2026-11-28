@@ -56,7 +56,7 @@ for (const language of ["en", "de", "ru"]) {
 
       await page.goto(`/${language}/festivals/synthetic-south/`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      for (const selector of [".sourceNote > p", ".timetableEmpty > span"]) {
+      for (const selector of [".sourceNote > p", ".timetableEmpty > div > span"]) {
         const note = page.locator(selector).first();
         await expect(note).toBeVisible();
         expect.soft(await textContrast(note), `${theme} ${selector}`).toBeGreaterThanOrEqual(4.5);
