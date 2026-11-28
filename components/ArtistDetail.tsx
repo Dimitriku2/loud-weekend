@@ -2,7 +2,7 @@
 
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
-import Link from "next/link";
+import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
 import type { ArtistProfile } from "@/lib/domain/artist";
@@ -164,9 +164,15 @@ export function ArtistDetail({
               a.slug.localeCompare(b.slug),
           )
           .map((festival) => (
-            <Link href={`/festivals/${festival.slug}/`} key={festival.slug}>
+            <Link
+              href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
+              key={festival.slug}
+            >
               <span>{festival.countryCode}</span>
-              <strong>{festival.name}</strong>
+              <strong>
+                {festival.name}
+                {festival.editionYear && ` ${festival.editionYear}`}
+              </strong>
               <em>{festival.city}</em>
               <b>→</b>
             </Link>

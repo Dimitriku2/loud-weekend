@@ -42,6 +42,24 @@ for (const [language, labels] of Object.entries(locales)) {
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.getByText(labels.profile, { exact: true })).toBeVisible();
 
+    const appearance = page.locator('.appearances a[href="/festivals/synthetic-fest/2027/"]');
+    await expect(appearance).toContainText("2027");
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /2027/);
+    await page.evaluate(() => {
+      window.__artistSourceDocument = true;
+    });
+    await appearance.focus();
+    await page.keyboard.press("Enter");
+    const expectedEdition = new URL("/festivals/synthetic-fest/2027/", page.url()).href;
+    await expect(page).toHaveURL(expectedEdition);
+    expect(await page.evaluate(() => window.__artistSourceDocument)).toBeUndefined();
+    await expect(page.locator("html")).toHaveAttribute("lang", language);
+    await expect
+      .poll(() =>
+        page.locator('link[rel="canonical"]').evaluateAll((nodes) => nodes.map((n) => n.href)),
+      )
+      .toEqual(["https://loudweekend.eu/festivals/synthetic-fest/2027/"]);
+
     await page.goto(`/${language}/artists/second-artist/`);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     await expect(page.getByText(labels.profile, { exact: true })).toBeVisible();

@@ -10,6 +10,7 @@ import {
 import { guideTopics } from "@/lib/festival-guides";
 import { festivalOverlapsMonth } from "@/lib/festival-dates";
 import { localizedAlternates, SITE_ORIGIN } from "@/lib/seo";
+import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { publicSeasonEditions } from "@/lib/catalog/seasons";
 
 export const dynamic = "force-dynamic";
@@ -60,16 +61,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const approvedAt = festival.editionLifecycle?.approvedAt;
     const lifecycleApproval =
       approvedAt && Date.parse(approvedAt) <= now.getTime() ? approvedAt : undefined;
+    const venueDate = festival.venue ? (publication?.venue ?? undefined) : undefined;
     const lastModified = latestDate([
       publication?.festival ?? undefined,
+      editionOnHiatus(festival) ? undefined : venueDate,
       nameDate,
       key === undefined ? undefined : tierApprovals.get(key),
       lifecycleApproval,
     ]);
     const directoryDate = latestDate([publication?.directory ?? undefined, nameDate]);
     const appearanceDate = latestDate([publication?.appearance ?? undefined, nameDate]);
-    homeDates.push(lastModified);
-    if (festival.venue) homeDates.push(publication?.homeVenue ?? undefined);
+    // The homepage map still renders persisted venue markers for paused editions.
+    homeDates.push(lastModified, venueDate);
     addLocalized(`/festivals/${slug}/`, lastModified);
     for (const name of [...headliners, ...lineup]) {
       appearanceDates.set(name, latestDate([appearanceDates.get(name), appearanceDate]));
