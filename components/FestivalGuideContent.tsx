@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "./CatalogLink";
 import { formatFestivalDateRange } from "@/lib/festival-dates";
 import { festivalGuides, type GuideTopic } from "@/lib/festival-guides";
 import { useLanguage } from "./LanguageProvider";
@@ -58,8 +58,10 @@ export function FestivalGuideContent({ topic, items }: { topic: GuideTopic; item
           <ul>
             {items.map((item) => (
               <li key={`${item.slug}:${item.editionYear}`}>
-                <Link href={`${prefix}/festivals/${item.slug}/`}>{item.name}</Link> —{" "}
-                {formatFestivalDateRange(item, locale, "")}
+                <Link href={`${prefix}/festivals/${item.slug}/${item.editionYear}/`}>
+                  {item.name}
+                </Link>{" "}
+                — {formatFestivalDateRange(item, locale, "")}
               </li>
             ))}
           </ul>
