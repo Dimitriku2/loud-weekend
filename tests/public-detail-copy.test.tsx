@@ -468,7 +468,9 @@ for (const language of ["en", "de", "ru"] as const) {
       </LanguageProvider>,
     );
     assert.deepEqual(
-      [...html.matchAll(/href="\/festivals\/([^"\s]+)"/g)].map((match) => match[1]),
+      [...html.matchAll(/href="\/festivals\/([^"\s]+)"/g)].map((match) =>
+        match[1].replace(/\/$/, ""),
+      ),
       ["early-a/2027", "early-b/2027", "late/2028", "unknown"],
     );
     assert.match(html, /<strong>Synthetic Fest 2028<\/strong>/);
