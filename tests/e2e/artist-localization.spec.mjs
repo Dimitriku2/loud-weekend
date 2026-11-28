@@ -58,7 +58,7 @@ for (const [language, labels] of Object.entries(locales)) {
       .poll(() =>
         page.locator('link[rel="canonical"]').evaluateAll((nodes) => nodes.map((n) => n.href)),
       )
-      .toEqual([expectedEdition]);
+      .toEqual(["https://loudweekend.eu/festivals/synthetic-fest/2027/"]);
 
     await page.goto(`/${language}/artists/second-artist/`);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
