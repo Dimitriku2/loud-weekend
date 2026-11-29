@@ -8,7 +8,9 @@ import { festivalDateInterval } from "@/lib/festival-dates";
 import { lineupPresentation } from "@/lib/festival-lineup";
 import { StageTimetable } from "./StageTimetable";
 import { LineupByDay } from "./LineupByDay";
-import type { Festival } from "@/lib/domain/festival";
+import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
+import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
+import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { FestivalEdition } from "@/lib/domain/edition";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
@@ -348,6 +350,8 @@ export function FestivalEditionContent({
   arrivalFacts = [],
   overview,
   campingFacts = [],
+  playlist,
+  playlistRefreshFailures,
 }: {
   item: FestivalEdition;
   artistSlugs?: Readonly<Record<string, string>>;
@@ -355,6 +359,8 @@ export function FestivalEditionContent({
   arrivalFacts?: readonly PublicArrivalFact[];
   overview?: PublicFestivalOverview;
   campingFacts?: readonly PublicCampingFact[];
+  playlist?: PlaylistStatus;
+  playlistRefreshFailures?: PlaylistRefreshFailures;
 }) {
   const { t, date, dateTime, range, translateLabel } = usePublicCopy();
   const { language } = useLanguage();
@@ -468,6 +474,14 @@ export function FestivalEditionContent({
       {!paused ? (
         <StageTimetable entries={item.timetable} slug={item.slug} year={item.editionYear} />
       ) : null}
+      {item.recordState === "current" && !paused && (
+        <FestivalPlaylistActions
+          item={item}
+          playlist={playlist}
+          playlistRefreshFailures={playlistRefreshFailures}
+          standalone
+        />
+      )}
       <FestivalArrival facts={arrivalFacts} />
       <FestivalCamping facts={campingFacts} />
       <section className="sourceNote">
